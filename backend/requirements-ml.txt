@@ -1,0 +1,7 @@
+# Optional heavy ML dependencies for local dense embeddings, FAISS, and Whisper STT
+# Install in a Python 3.10–3.12 environment (or with sufficient RAM / GPU):
+#   pip install -r requirements-ml.txt
+faiss-cpu>=1.8.0
+sentence-transformers>=3.0.0
+torch>=2.2.0
+faster-whisper>=1.0.3

@@ -1,0 +1,30 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: nami-backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      KNOWLEDGE_BASE_DIR: /app/knowledge_base
+      DATA_DIR: /app/data
+      CORS_ORIGINS: http://localhost:3000,http://localhost:5173,http://localhost:8000
+    volumes:
+      - ./knowledge_base:/app/knowledge_base
+      - ./data:/app/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: nami-frontend
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+    restart: unless-stopped

@@ -1,0 +1,39 @@
+# Environment & secrets (never commit real keys or tokens)
+.env
+.env.*
+!.env.example
+
+# Local runtime data & citizen session database
+data/
+
+# Python virtualenvs & caches
+backend/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Frontend dependencies & build outputs
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+
+# Local tooling / MCP config
+.mcp.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Node.js dependencies
+node_modules/
+
+# Generated TypeScript build metadata
+*.tsbuildinfo
