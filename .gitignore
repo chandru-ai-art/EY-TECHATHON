@@ -37,3 +37,7 @@ node_modules/
 
 # Generated TypeScript build metadata
 *.tsbuildinfo
+
+# Vite generated files
+frontend/.vite/
+frontend/dist/
