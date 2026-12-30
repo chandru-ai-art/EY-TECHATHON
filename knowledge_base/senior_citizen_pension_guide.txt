@@ -1,0 +1,46 @@
+NAMI – Sample Official Knowledge Base
+Document: Senior Citizen Old Age Pension Scheme (IGNOAPS) – Citizen Guide
+Languages: English + Hindi (Bilingual)
+Last Updated: 2026-01-15
+Issuing Office: National Social Assistance Programme (NSAP), Ministry of Rural Development (Sample Reference Document)
+
+1. What is the Old Age Pension Scheme? (वृद्धावस्था पेंशन योजना क्या है?)
+Under the Indira Gandhi National Old Age Pension Scheme (IGNOAPS), eligible senior citizens belonging to Below Poverty Line (BPL) families receive a monthly pension directly in their bank or post office account.
+इंदिरा गांधी राष्ट्रीय वृद्धावस्था पेंशन योजना के तहत गरीबी रेखा से नीचे (BPL) के बुजुर्ग नागरिकों को हर महीने सीधी पेंशन बैंक या डाकघर खाते में मिलती है।
+
+2. Eligibility (पात्रता)
+- Age: Must be 60 years or older.
+- Financial status: Belong to a Below Poverty Line (BPL) household as identified by the State/UT government.
+- Central pension share is Rs. 200 per month for ages 60–79 years and Rs. 500 per month for ages 80 years and above. Most State Governments add a top-up amount, so total monthly pension commonly ranges from Rs. 500 to Rs. 3,000 depending on the state.
+
+3. Required Documents (जरूरी कागजात)
+- Aadhaar Card (आधार कार्ड).
+- Age Proof: Aadhaar card, voter ID, birth certificate, or school certificate.
+- BPL Card / Ration Card / Income Certificate (आय प्रमाण पत्र) proving eligibility.
+- Bank Passbook or Post Office Account details (DBT-linked).
+- Passport-size photographs (2 copies).
+
+4. How to Apply (आवेदन कैसे करें?)
+Online:
+- Visit the UMANG app or https://nsap.nic.in (or your State Social Welfare Pension Portal).
+- Select "Apply Online" under IGNOAPS / Old Age Pension.
+- Enter personal details, age, BPL/income details, and bank account number.
+- Upload documents and save the application reference number.
+
+Offline (in-person):
+- Visit your Gram Panchayat office, Block Development Office (BDO), Municipal Office, Tehsil, or CSC (जन सेवा केंद्र).
+- Fill in the Old Age Pension form and submit it with photocopies of your documents.
+- Collect the receipt containing your application number.
+
+5. Annual Life Certificate (जीवन प्रमाण पत्र)
+Every year (usually in November), pensioners must submit a Life Certificate (Jeevan Pramaan) so the pension continues without interruption.
+You can submit a Digital Life Certificate easily at:
+- Nearest Bank branch or Post Office
+- Common Service Centre (CSC / जन सेवा केंद्र)
+- Home using the Jeevan Pramaan / Aadhaar FaceRD app on a smartphone.
+
+6. Payment and Helpline (भुगतान और हेल्पलाइन)
+- Pension is credited directly to the beneficiary's bank or post office account (Direct Benefit Transfer).
+- Official Portal: https://nsap.nic.in
+- Senior Citizen National Helpline (Elderline): 14567 (toll-free, 8 AM to 8 PM).
+- NSAP Helpline: Check your District Social Welfare Office (जिला समाज कल्याण कार्यालय) for state-specific top-up amounts and pension dates.

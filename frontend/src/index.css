@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #f4f8fb;
+  --surface: #ffffff;
+  --surface-muted: #edf4f9;
+  --ink-primary: #12263a;
+  --ink-secondary: #445b73;
+  --brand-blue: #1b6ca8;
+  --brand-blue-dark: #145485;
+  --brand-blue-soft: #e6f2fa;
+  --civic-green: #1e7d5a;
+  --civic-green-soft: #e6f4ee;
+  --listen-teal: #0e7c86;
+  --listen-teal-soft: #e2f4f5;
+  --warn-amber: #9a5b13;
+  --warn-amber-soft: #fdf3e4;
+  --border-subtle: #d5e2ec;
+  --font-sans:
+    "Noto Sans",
+    "Noto Sans Devanagari",
+    "Noto Sans Tamil",
+    "Noto Sans Telugu",
+    "Noto Sans Kannada",
+    "Noto Sans Bengali",
+    "Noto Sans Gujarati",
+    "Noto Sans Gurmukhi",
+    system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  line-height: 1.6;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+a,
+input,
+textarea {
+  font-family: inherit;
+}
+
+/* Visible high-contrast keyboard focus for accessibility */
+:focus-visible {
+  outline: 3px solid var(--brand-blue);
+  outline-offset: 2px;
+}
+
+/* Calm, dignified microphone ring animations */
+@keyframes nami-ring-breathe {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.48;
+  }
+  70% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+}
+
+@keyframes nami-ring-listen {
+  0% {
+    transform: scale(0.98);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes nami-wave-bar {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes nami-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nami-gentle-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nami-idle-ring {
+  animation: nami-ring-breathe 3.4s ease-out infinite;
+}
+
+.nami-listen-ring {
+  animation: nami-ring-listen 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.nami-listen-ring-delayed {
+  animation: nami-ring-listen 1.6s cubic-bezier(0.22, 1, 0.36, 1) 0.6s infinite;
+}
+
+.nami-speak-ring {
+  animation: nami-ring-breathe 1.9s ease-out infinite;
+}
+
+.nami-think-orbit {
+  animation: nami-spin-slow 1.5s linear infinite;
+}
+
+.nami-wave {
+  animation: nami-wave-bar 0.9s ease-in-out infinite;
+}
+
+.nami-card-in {
+  animation: nami-gentle-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nami-idle-ring,
+  .nami-listen-ring,
+  .nami-listen-ring-delayed,
+  .nami-speak-ring,
+  .nami-think-orbit,
+  .nami-wave,
+  .nami-card-in {
+    animation: none !important;
+  }
+}

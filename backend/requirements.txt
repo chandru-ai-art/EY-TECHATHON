@@ -1,0 +1,18 @@
+# Core lightweight dependencies (Python 3.10–3.14 compatible)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+python-dotenv>=1.0.1
+python-multipart>=0.0.12
+pypdf>=5.0.0
+python-docx>=1.1.2
+numpy>=2.0.0
+rank-bm25>=0.2.2
+edge-tts>=6.1.18
+httpx>=0.27.2
+fpdf2>=2.8.1
+
+# Optional LLM SDKs (also supported via clean REST httpx fallback if omitted)
+google-genai>=1.0.0
+openai>=1.55.0
+anthropic>=0.40.0
