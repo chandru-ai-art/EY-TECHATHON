@@ -6,8 +6,10 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -110,7 +112,7 @@ def _atomic_save_npy(target: Path, array: np.ndarray) -> None:
 class HybridVectorStore:
     """Stores document chunks with dense/hashed vectors + BM25 lexical scoring."""
 
-    def __init__(self, store_dir: Path | None = None) -> None:
+    def __init__(self, store_dir: Path | None = None, embedder: EmbeddingBackend | None = None) -> None:
         self.store_dir = store_dir or settings.vector_store_dir
         self.store_dir.mkdir(parents=True, exist_ok=True)
         self.chunks_path = self.store_dir / "chunks.json"
@@ -119,11 +121,13 @@ class HybridVectorStore:
         self.faiss_path = self.store_dir / "index.faiss"
 
         self._lock = threading.RLock()
-        self.embedder: EmbeddingBackend = build_embedding_backend()
+        self.embedder: EmbeddingBackend = embedder if embedder is not None else build_embedding_backend()
         self.chunks: list[dict[str, Any]] = []
         self.vectors: np.ndarray = np.zeros((0, self.embedder.dimension), dtype=np.float32)
         self._faiss_index: Any = None
         self._bm25: BM25Okapi | None = None
+        self._backups_dir = self.store_dir / ".backups"
+        self.dimension_mismatch: dict[str, Any] | None = None
 
         self.load()
 
@@ -131,7 +135,53 @@ class HybridVectorStore:
     def backend_name(self) -> str:
         with self._lock:
             engine = "FAISS" if (HAS_FAISS and self._faiss_index is not None) else "NumPy-Cosine"
-            return f"{engine} + BM25 ({self.embedder.name})"
+            return f"{engine} + BM25 ({self.embedder.name}, dim={self.embedder.dimension})"
+
+    def get_index_health(self) -> dict[str, Any]:
+        with self._lock:
+            vec_dim = int(self.vectors.shape[1]) if self.vectors.ndim == 2 else 0
+            backups = sorted(p.name for p in self._backups_dir.iterdir() if p.is_dir()) if self._backups_dir.exists() else []
+            return {
+                "embedder": self.embedder.name,
+                "expected_dimension": int(self.embedder.dimension),
+                "stored_dimension": vec_dim,
+                "chunk_count": len(self.chunks),
+                "vector_count": int(len(self.vectors)),
+                "consistent": len(self.chunks) == len(self.vectors) and vec_dim == int(self.embedder.dimension),
+                "dimension_mismatch": self.dimension_mismatch,
+                "faiss_enabled": HAS_FAISS and self._faiss_index is not None,
+                "backups": backups,
+            }
+
+    def _backup_existing_index(self) -> Path | None:
+        """Snapshot the current persisted index before replacing it (retains latest 3)."""
+        existing = [p for p in (self.chunks_path, self.vectors_path, self.meta_path, self.faiss_path) if p.exists()]
+        if not existing:
+            return None
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+        bdir = self._backups_dir / ts
+        bdir.mkdir(parents=True, exist_ok=True)
+        for src in existing:
+            shutil.copy2(src, bdir / src.name)
+        # Keep only the 3 most recent backups to avoid disk bloat
+        all_backups = sorted((p for p in self._backups_dir.iterdir() if p.is_dir()), key=lambda p: p.name)
+        for old in all_backups[:-3]:
+            shutil.rmtree(old, ignore_errors=True)
+        return bdir
+
+    def rollback_last_backup(self) -> bool:
+        """Restore the most recent index snapshot if available and reload."""
+        if not self._backups_dir.exists():
+            return False
+        backups = sorted((p for p in self._backups_dir.iterdir() if p.is_dir()), key=lambda p: p.name)
+        if not backups:
+            return False
+        latest = backups[-1]
+        for fname in ("chunks.json", "vectors.npy", "meta.json", "index.faiss"):
+            src = latest / fname
+            if src.exists():
+                shutil.copy2(src, self.store_dir / fname)
+        return self.load()
 
     def _build_runtime_structures(
         self, chunks: list[dict[str, Any]], vectors: np.ndarray
@@ -158,30 +208,67 @@ class HybridVectorStore:
             )
 
     def load(self) -> bool:
-        """Load persisted index safely if available and uncorrupted."""
+        """Load persisted index safely with strict embedder and vector-dimension validation."""
         if not (self.chunks_path.exists() and self.vectors_path.exists() and self.meta_path.exists()):
             return False
         try:
             meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
             if not isinstance(meta, dict):
                 raise ValueError("meta.json is not an object")
-            if meta.get("embedder") != self.embedder.name:
-                logger.info(
-                    "Embedding backend changed (%s -> %s); will re-index.",
-                    meta.get("embedder"),
+            stored_embedder = meta.get("embedder")
+            stored_dim = meta.get("dimension")
+            expected_dim = int(self.embedder.dimension)
+
+            if stored_embedder != self.embedder.name:
+                self.dimension_mismatch = {
+                    "reason": "embedder_changed",
+                    "stored_embedder": stored_embedder,
+                    "expected_embedder": self.embedder.name,
+                    "stored_dimension": stored_dim,
+                    "expected_dimension": expected_dim,
+                }
+                logger.warning(
+                    "Persisted vector store embedder mismatch (%s -> %s, dim %s vs %s); "
+                    "preserving existing files on disk until safe versioned re-index.",
+                    stored_embedder,
                     self.embedder.name,
+                    stored_dim,
+                    expected_dim,
                 )
                 return False
+
             chunks = json.loads(self.chunks_path.read_text(encoding="utf-8"))
             vectors = np.load(str(self.vectors_path)).astype(np.float32)
             if not isinstance(chunks, list) or vectors.ndim != 2 or len(chunks) != len(vectors):
                 raise ValueError("Persisted index files are inconsistent or corrupted")
+
+            vec_dim = int(vectors.shape[1]) if len(vectors) > 0 else expected_dim
+            if (stored_dim is not None and int(stored_dim) != expected_dim) or vec_dim != expected_dim:
+                self.dimension_mismatch = {
+                    "reason": "dimension_mismatch",
+                    "stored_embedder": stored_embedder,
+                    "expected_embedder": self.embedder.name,
+                    "stored_dimension": vec_dim,
+                    "meta_dimension": stored_dim,
+                    "expected_dimension": expected_dim,
+                }
+                logger.warning(
+                    "Vector dimension mismatch in %s (stored=%s, meta=%s, expected=%s); "
+                    "rejecting incompatible vectors so semantic scoring is never silently disabled.",
+                    self.store_dir.name,
+                    vec_dim,
+                    stored_dim,
+                    expected_dim,
+                )
+                return False
+
             bm25, faiss_index = self._build_runtime_structures(chunks, vectors)
             with self._lock:
                 self.chunks = chunks
                 self.vectors = vectors
                 self._bm25 = bm25
                 self._faiss_index = faiss_index
+                self.dimension_mismatch = None
             return True
         except Exception as exc:
             logger.warning("Failed to load persisted vector store (%s); starting empty.", exc)
@@ -265,12 +352,21 @@ class HybridVectorStore:
             new_vectors = np.zeros((0, embedder.dimension), dtype=np.float32)
 
         new_bm25, new_faiss = self._build_runtime_structures(new_chunks, new_vectors)
+        expected_dim = int(embedder.dimension)
+        actual_dim = int(new_vectors.shape[1]) if new_vectors.ndim == 2 else 0
+        if actual_dim != expected_dim or len(new_chunks) != len(new_vectors):
+            raise ValueError(
+                f"Refusing to commit inconsistent vector index "
+                f"(chunks={len(new_chunks)}, vecs={len(new_vectors)}, dim={actual_dim}, expected={expected_dim})."
+            )
         with self._lock:
+            self._backup_existing_index()
             self.embedder = embedder
             self.chunks = new_chunks
             self.vectors = new_vectors
             self._bm25 = new_bm25
             self._faiss_index = new_faiss
+            self.dimension_mismatch = None
             self.save()
 
     def search(self, query: str, top_k: int = 5) -> list[dict[str, Any]]:
@@ -293,7 +389,12 @@ class HybridVectorStore:
 
         n = len(chunks)
         vec_scores = np.zeros(n, dtype=np.float32)
-        if q_vec is not None and q_vec.shape[0] == vectors.shape[1]:
+        if q_vec is not None:
+            if q_vec.shape[0] != vectors.shape[1]:
+                raise ValueError(
+                    f"Vector dimension mismatch during search: query dim={q_vec.shape[0]}, "
+                    f"index dim={vectors.shape[1]}. Trigger a safe re-index before searching."
+                )
             if HAS_FAISS and faiss_index is not None:
                 sims, idxs = faiss_index.search(q_vec.reshape(1, -1), n)
                 for sim, idx in zip(sims[0], idxs[0]):
@@ -310,13 +411,21 @@ class HybridVectorStore:
             # Soft saturation so a single keyword match never inflates unrelated queries
             bm25_scores = np.clip(raw_bm25 / (raw_bm25 + 4.5), 0.0, 1.0)
 
-        # Combine lexical BM25 + semantic cosine score
-        # When using a dense neural embedder, favor semantics slightly more
-        is_neural = embedder.name.startswith(("st:", "gemini:"))
+        # Combine lexical BM25 + semantic cosine score + Reciprocal Rank Fusion (RRF)
+        # When using a dense neural embedder (ONNX E5 or ST), favor semantics slightly more
+        is_neural = embedder.name.startswith(("onnx:", "st:"))
+        rrf_k = max(1, settings.rag_rrf_k)
+        vec_ranks = np.empty(n, dtype=np.int32)
+        vec_ranks[np.argsort(-vec_scores)] = np.arange(1, n + 1)
+        bm25_ranks = np.empty(n, dtype=np.int32)
+        bm25_ranks[np.argsort(-bm25_scores)] = np.arange(1, n + 1)
+        rrf_scores = (1.0 / (rrf_k + vec_ranks)) + (1.0 / (rrf_k + bm25_ranks))
+        rrf_norm = np.clip(rrf_scores * (rrf_k / 2.0), 0.0, 1.0)
+
         if is_neural:
-            combined = 0.72 * vec_scores + 0.28 * bm25_scores
+            combined = 0.65 * vec_scores + 0.25 * bm25_scores + 0.10 * rrf_norm
         else:
-            combined = 0.48 * vec_scores + 0.52 * bm25_scores
+            combined = 0.44 * vec_scores + 0.48 * bm25_scores + 0.08 * rrf_norm
 
         order = np.argsort(-combined)[:top_k]
         results: list[dict[str, Any]] = []
@@ -328,6 +437,7 @@ class HybridVectorStore:
             item["score"] = round(score, 4)
             item["vec_score"] = round(float(vec_scores[int(idx)]), 4)
             item["bm25_score"] = round(float(bm25_scores[int(idx)]), 4)
+            item["rrf_score"] = round(float(rrf_scores[int(idx)]), 6)
             results.append(item)
         return results
 
@@ -338,3 +448,23 @@ class HybridVectorStore:
                 key = f"{c['source_folder']}/{c['document_name']}"
                 counts[key] = counts.get(key, 0) + 1
             return counts
+
+
+def create_vector_store(
+    *, store_dir: Path | None = None, namespace: str = "default"
+) -> Any:
+    """Create the best configured local vector store (pgvector or NumPy/FAISS + BM25)."""
+    pref = settings.vector_store_backend
+    if pref in ("auto", "pgvector") and settings.pg_dsn:
+        try:
+            from .pgvector_store import PgVectorStore, check_pgvector_available
+
+            ok, detail = check_pgvector_available(settings.pg_dsn)
+            if ok:
+                logger.info("Using PostgreSQL %s backend for namespace '%s'.", detail, namespace)
+                return PgVectorStore(namespace=namespace, dsn=settings.pg_dsn)
+            if pref == "pgvector":
+                logger.warning("Requested pgvector unavailable (%s); falling back to NumPy/FAISS.", detail)
+        except Exception as exc:
+            logger.warning("pgvector initialization failed (%s); falling back to NumPy/FAISS.", exc)
+    return HybridVectorStore(store_dir=store_dir)

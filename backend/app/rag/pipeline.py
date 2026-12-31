@@ -21,7 +21,7 @@ from .document_loader import (
     read_document_preview,
 )
 from .llm import generate_grounded_answer, get_active_llm_name
-from .vector_store import _STOP_WORDS, HybridVectorStore, _tokenize
+from .vector_store import _STOP_WORDS, HybridVectorStore, _tokenize, create_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -316,6 +316,7 @@ NO_DOC_MESSAGES: dict[str, str] = {
     "en": "Please upload your document (PDF, DOCX, TXT, or image) first.",
     "te": "దయచేసి ముందుగా మీ పత్రాన్ని (PDF, DOCX, TXT లేదా చిత్రం) అప్‌లోడ్ చేయండి.",
     "kn": "ದಯವಿಟ್ಟು ಮೊದಲು ನಿಮ್ಮ ದಾಖಲೆಯನ್ನು (PDF, DOCX, TXT ಅಥವಾ ಚಿತ್ರ) ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.",
+    "ml": "ദയവായി ആദ്യം നിങ്ങളുടെ രേഖ (PDF, DOCX, TXT അല്ലെങ്കിൽ ചിത്രം) അപ്‌ലോഡ് ചെയ്യൂ.",
     "bn": "অনুগ্রহ করে প্রথমে আপনার নথি (PDF, DOCX, TXT বা ছবি) আপলোড করুন।",
     "mr": "कृपया आधी तुमचे कागदपत्र (PDF, DOCX, TXT किंवा फोटो) अपलोड करा.",
     "gu": "કૃપા કરીને પહેલા તમારો દસ્તાવેજ (PDF, DOCX, TXT અથવા ફોટો) અપલોડ કરો.",
@@ -340,6 +341,7 @@ APPROVED_UNAVAILABLE_MESSAGES: dict[str, str] = {
     ),
     "te": "అధికారికంగా ఆమోదించబడిన సేవా సమాచారం ఇంకా అందుబాటులో లేదు.",
     "kn": "ಅಧಿಕೃತವಾಗಿ ಅನುಮೋದಿತ ಸೇವಾ ಮಾಹಿತಿ ಇನ್ನೂ ಲಭ್ಯವಿಲ್ಲ.",
+    "ml": "ഔദ്യോഗികമായി അംഗീകരിച്ച സേവന വിവരങ്ങൾ ഇപ്പോൾ ലഭ്യമല്ല.",
     "bn": "অনুমোদিত সরকারি পরিষেবা তথ্য এখনও উপলব্ধ নয়।",
     "mr": "अधिकृतपणे मंजूर सेवा माहिती अद्याप उपलब्ध नाही.",
     "gu": "સત્તાવાર રીતે મંજૂર સેવા માહિતી હજુ ઉપલબ્ધ નથી.",
@@ -410,11 +412,12 @@ class RAGPipeline:
     """
 
     def __init__(self) -> None:
-        self.store = HybridVectorStore()
-        self.approved_store = HybridVectorStore(
-            store_dir=settings.vector_store_dir / "approved_pack"
+        self.store = create_vector_store(namespace="default")
+        self.approved_store = create_vector_store(
+            store_dir=settings.vector_store_dir / "approved_pack",
+            namespace="approved_pack",
         )
-        self._session_stores: dict[str, HybridVectorStore] = {}
+        self._session_stores: dict[str, Any] = {}
         self._session_lock = threading.RLock()
         if not self.store.chunks:
             self.reindex_all()
@@ -496,7 +499,7 @@ class RAGPipeline:
             if sid in self._session_stores:
                 s_store = self._session_stores[sid]
             else:
-                s_store = HybridVectorStore(store_dir=session_dir)
+                s_store = create_vector_store(store_dir=session_dir, namespace=f"session:{sid}")
                 self._session_stores[sid] = s_store
 
         s_store.build_index(all_chunks)
@@ -551,7 +554,7 @@ class RAGPipeline:
         with self._session_lock:
             s_store = self._session_stores.get(sid)
         if s_store is None:
-            s_store = HybridVectorStore(store_dir=session_dir)
+            s_store = create_vector_store(store_dir=session_dir, namespace=f"session:{sid}")
             if not s_store.chunks:
                 self.build_session_index(sid, valid_paths)
                 with self._session_lock:
@@ -578,7 +581,7 @@ class RAGPipeline:
         else:
             results = s_store.search(question, top_k=settings.rag_top_k)
             strong_hits = [r for r in results if r["score"] >= settings.rag_min_score]
-            if strong_hits and not s_store.embedder.name.startswith(("st:", "gemini:")):
+            if strong_hits and not s_store.embedder.name.startswith(("onnx:", "st:")):
                 top = strong_hits[0]
                 distinctive = _extract_distinctive_terms(question)
                 if distinctive:
@@ -632,6 +635,7 @@ class RAGPipeline:
             "अपलोड किए गए दस्तावेज़ में नहीं",
             "అప్‌లోడ్ చేసిన పత్రంలో లేదు",
             "ಅಪ್‌ಲೋಡ್ ಮಾಡಿದ ದಾಖಲೆಯಲ್ಲಿ ಇಲ್ಲ",
+            "അപ്‌ലോഡ് ചെയ്ത രേഖയിൽ ഇല്ല",
             "আপলোড করা নথিতে নেই",
             "अपलोड केलेल्या कागदपत्रात नाही",
             "અપલોડ કરેલા દસ્તાવેજમાં નથી",
@@ -715,7 +719,7 @@ class RAGPipeline:
             or (small_corpus and r["vec_score"] >= settings.rag_min_score)
         ]
 
-        if strong_hits and not self.approved_store.embedder.name.startswith(("st:", "gemini:")):
+        if strong_hits and not self.approved_store.embedder.name.startswith(("onnx:", "st:")):
             top = strong_hits[0]
             distinctive = _extract_distinctive_terms(question)
             if distinctive:
@@ -1030,7 +1034,7 @@ class RAGPipeline:
         self, analysis: dict[str, Any], top_hit: dict[str, Any]
     ) -> bool:
         """Verify that the top hit is genuinely grounded in the query's real topic."""
-        is_neural = self.store.embedder.name.startswith(("st:", "gemini:"))
+        is_neural = self.store.embedder.name.startswith(("onnx:", "st:"))
         if top_hit["score"] < settings.rag_min_score:
             return False
 

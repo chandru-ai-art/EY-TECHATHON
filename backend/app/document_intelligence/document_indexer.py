@@ -8,26 +8,28 @@ from typing import Any
 
 from ..config import settings
 from ..rag.document_loader import DocumentChunk, _chunk_segment
-from ..rag.vector_store import HybridVectorStore
+from ..rag.vector_store import create_vector_store
 from .workspace_manager import resolve_workspace_dir, validate_workspace_id
 
 
 class WorkspaceIndexer:
-    """Maintains an isolated HybridVectorStore per document workspace.
+    """Maintains an isolated vector store per document workspace.
 
     Strictly separate from Citizen Service Navigator's `approved_pack` and `session_<id>` stores.
     """
 
     def __init__(self) -> None:
-        self._stores: dict[str, HybridVectorStore] = {}
+        self._stores: dict[str, Any] = {}
         self._lock = threading.RLock()
 
-    def _get_store(self, workspace_id: str) -> HybridVectorStore:
+    def _get_store(self, workspace_id: str) -> Any:
         wid = validate_workspace_id(workspace_id)
         with self._lock:
             if wid not in self._stores:
                 ws_dir = resolve_workspace_dir(settings.vector_store_dir, wid)
-                self._stores[wid] = HybridVectorStore(store_dir=ws_dir)
+                self._stores[wid] = create_vector_store(
+                    store_dir=ws_dir, namespace=f"workspace:{wid}"
+                )
             return self._stores[wid]
 
     def rebuild_workspace_index(

@@ -110,9 +110,21 @@ class SessionStore:
                     chunks_count INTEGER NOT NULL DEFAULT 0
                 );
 
+                CREATE TABLE IF NOT EXISTS user_memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_id TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'preference',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (owner_id, key)
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
                 CREATE INDEX IF NOT EXISTS idx_session_docs ON session_documents(session_id);
                 CREATE INDEX IF NOT EXISTS idx_kb_status ON knowledge_documents(approval_status, is_demo);
+                CREATE INDEX IF NOT EXISTS idx_user_memories_owner ON user_memories(owner_id);
                 """
             )
             # Phase D additive columns on session_documents
@@ -612,3 +624,116 @@ class SessionStore:
                 "DELETE FROM knowledge_documents WHERE document_id = ?", (document_id,)
             )
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Controlled User Memory (strictly owner-scoped, explicit consent)
+    # ------------------------------------------------------------------
+
+    def list_memories(self, owner_id: str) -> list[dict[str, Any]]:
+        if not owner_id:
+            return []
+        with self._tx() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, key, value, category, created_at, updated_at
+                FROM user_memories
+                WHERE owner_id = ?
+                ORDER BY updated_at DESC, id DESC
+                """,
+                (owner_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def upsert_memory(
+        self, owner_id: str, key: str, value: str, category: str = "preference"
+    ) -> dict[str, Any]:
+        if not owner_id:
+            raise PermissionError("Owner session required.")
+        now = _now_iso()
+        clean_key = key.strip()[:80]
+        clean_val = value.strip()[:500]
+        clean_cat = category.strip()[:40] or "preference"
+        with self._tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO user_memories (owner_id, key, value, category, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(owner_id, key) DO UPDATE SET
+                    value = excluded.value,
+                    category = excluded.category,
+                    updated_at = excluded.updated_at
+                """,
+                (owner_id, clean_key, clean_val, clean_cat, now, now),
+            )
+            row = conn.execute(
+                """
+                SELECT id, key, value, category, created_at, updated_at
+                FROM user_memories WHERE owner_id = ? AND key = ?
+                """,
+                (owner_id, clean_key),
+            ).fetchone()
+        return dict(row)
+
+    def update_memory(
+        self, owner_id: str, memory_id: int, value: str, category: str | None = None
+    ) -> dict[str, Any] | None:
+        if not owner_id:
+            return None
+        now = _now_iso()
+        clean_val = value.strip()[:500]
+        with self._tx() as conn:
+            if category is not None:
+                cur = conn.execute(
+                    """
+                    UPDATE user_memories
+                    SET value = ?, category = ?, updated_at = ?
+                    WHERE id = ? AND owner_id = ?
+                    """,
+                    (clean_val, category.strip()[:40] or "preference", now, memory_id, owner_id),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE user_memories
+                    SET value = ?, updated_at = ?
+                    WHERE id = ? AND owner_id = ?
+                    """,
+                    (clean_val, now, memory_id, owner_id),
+                )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                """
+                SELECT id, key, value, category, created_at, updated_at
+                FROM user_memories WHERE id = ? AND owner_id = ?
+                """,
+                (memory_id, owner_id),
+            ).fetchone()
+        return dict(row)
+
+    def delete_memory(self, owner_id: str, memory_id: int) -> bool:
+        if not owner_id:
+            return False
+        with self._tx() as conn:
+            cur = conn.execute(
+                "DELETE FROM user_memories WHERE id = ? AND owner_id = ?",
+                (memory_id, owner_id),
+            )
+            return cur.rowcount > 0
+
+    def clear_all_owner_data(self, owner_id: str) -> dict[str, Any]:
+        """Securely delete all sessions (cascading messages/docs) and memories for an owner."""
+        if not owner_id:
+            return {"session_ids": [], "memories_deleted": 0, "sessions_deleted": 0}
+        with self._tx() as conn:
+            srows = conn.execute(
+                "SELECT id FROM sessions WHERE owner_id = ?", (owner_id,)
+            ).fetchall()
+            sids = [str(r["id"]) for r in srows]
+            scur = conn.execute("DELETE FROM sessions WHERE owner_id = ?", (owner_id,))
+            mcur = conn.execute("DELETE FROM user_memories WHERE owner_id = ?", (owner_id,))
+        return {
+            "session_ids": sids,
+            "sessions_deleted": scur.rowcount,
+            "memories_deleted": mcur.rowcount,
+        }

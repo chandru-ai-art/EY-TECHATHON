@@ -8,6 +8,7 @@ interface MicButtonProps {
   onPress: () => void;
   disabled?: boolean;
   interimText?: string;
+  audioLevel?: number;
 }
 
 export function MicButton({
@@ -16,6 +17,7 @@ export function MicButton({
   onPress,
   disabled,
   interimText,
+  audioLevel = 0,
 }: MicButtonProps) {
   const isListening = state === "listening";
   const isThinking = state === "thinking";
@@ -83,14 +85,17 @@ export function MicButton({
         >
           {isListening ? (
             <div className="flex flex-col items-center gap-2">
-              <div className="flex h-8 items-end gap-1.5" aria-hidden="true">
-                {[0, 120, 240, 120, 0].map((delay, i) => (
-                  <span
-                    key={i}
-                    style={{ animationDelay: `${delay}ms` }}
-                    className="nami-wave h-7 w-1.5 origin-center rounded-full bg-white"
-                  />
-                ))}
+              <div className="flex h-9 items-end gap-1.5" aria-hidden="true">
+                {[0.45, 0.85, 1.0, 0.8, 0.5].map((weight, i) => {
+                  const pct = Math.max(24, Math.min(100, Math.round((0.25 + audioLevel * weight * 1.15) * 100)));
+                  return (
+                    <span
+                      key={i}
+                      style={{ height: `${pct}%`, transition: "height 90ms linear" }}
+                      className="w-1.5 rounded-full bg-white"
+                    />
+                  );
+                })}
               </div>
               <Square className="h-4 w-4 fill-white/90 text-white/90" />
             </div>

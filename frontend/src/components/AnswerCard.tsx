@@ -100,6 +100,24 @@ export function AnswerCard({
 
   const isGeneral = message.grounding_layer === "general_knowledge";
   const isClarification = Boolean(message.clarification_question);
+  const evidenceLabel =
+    message.evidence_state === "VERIFIED"
+      ? "Verified"
+      : message.evidence_state === "PARTIALLY_SUPPORTED"
+        ? "Partially Supported"
+        : message.evidence_state === "CONFLICTING_SOURCES"
+          ? "Conflicting Sources"
+          : message.evidence_state === "NOT_FOUND"
+            ? "Not Found"
+            : null;
+  const answerSourceLabel =
+    message.answer_source === "llm"
+      ? "Local LLM"
+      : message.answer_source === "extractive_fallback"
+        ? "Extractive Fallback"
+        : message.answer_source === "policy_guardrail"
+          ? "Policy"
+          : null;
 
   return (
     <article
@@ -154,18 +172,51 @@ export function AnswerCard({
                         : strings.notFoundBadge}
         </span>
 
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full border border-[#D5E2EC] bg-white px-3.5 py-1.5 text-sm font-medium text-[#12263A] hover:bg-[#F4F8FB]"
-        >
-          {copied ? (
-            <Check className="h-4 w-4 text-[#1E7D5A]" />
-          ) : (
-            <Copy className="h-4 w-4 text-[#445B73]" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {evidenceLabel && !isGeneral && (
+            <span
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide ${
+                message.evidence_state === "VERIFIED"
+                  ? "bg-[#E6F4EE] text-[#176448]"
+                  : message.evidence_state === "PARTIALLY_SUPPORTED"
+                    ? "bg-[#E6F2FA] text-[#145485]"
+                    : message.evidence_state === "CONFLICTING_SOURCES"
+                      ? "bg-[#FEECEB] text-[#B42318]"
+                      : "bg-[#FDF3E4] text-[#8A510F]"
+              }`}
+            >
+              {evidenceLabel}
+            </span>
           )}
-          {copied ? strings.copied : strings.copyAnswer}
-        </button>
+          {answerSourceLabel && (
+            <span className="rounded-full bg-[#F4F8FB] px-2.5 py-1 text-[11px] font-medium text-[#35516B]">
+              {answerSourceLabel}
+            </span>
+          )}
+          {message.language && (
+            <span className="rounded-full bg-[#F4F8FB] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#35516B]">
+              {message.language}
+              {message.code_mixed ? " · mix" : ""}
+            </span>
+          )}
+          {message.provider && (
+            <span className="hidden rounded-full bg-[#F4F8FB] px-2.5 py-1 text-[11px] font-medium text-[#5B728A] sm:inline">
+              {message.provider}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full border border-[#D5E2EC] bg-white px-3.5 py-1.5 text-sm font-medium text-[#12263A] hover:bg-[#F4F8FB]"
+          >
+            {copied ? (
+              <Check className="h-4 w-4 text-[#1E7D5A]" />
+            ) : (
+              <Copy className="h-4 w-4 text-[#445B73]" />
+            )}
+            {copied ? strings.copied : strings.copyAnswer}
+          </button>
+        </div>
       </div>
 
       {/* Large, calm, highly legible answer text */}

@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 
 if [ ! -f ".env" ] && [ -f ".env.example" ]; then
   cp .env.example .env
-  echo "Created .env from .env.example (add GEMINI_API_KEY anytime for full multilingual LLM synthesis)."
+  echo "Created .env from .env.example (100% local, zero API keys required)."
 fi
 
 # 1. Setup backend Python environment if needed
@@ -15,6 +15,7 @@ if [ ! -d "backend/.venv" ]; then
   python3 -m venv backend/.venv
   backend/.venv/bin/pip install --upgrade pip -q
   backend/.venv/bin/pip install -r backend/requirements.txt
+  echo "Install local ML stack anytime with: backend/.venv/bin/pip install -r backend/requirements-ml.txt"
 fi
 
 # 2. Build frontend static assets if missing or outdated
@@ -29,7 +30,9 @@ if [ ! -d "frontend/dist" ]; then
 fi
 
 echo ""
-echo "Starting NAMI on http://localhost:8000  (Admin portal: http://localhost:8000/admin)"
+echo "Starting NAMI (100% Local Open-Source AI) on http://localhost:8000"
+echo "Admin portal: http://localhost:8000/admin"
+echo "Local LLM:    Ollama Qwen3 (run 'ollama pull qwen3:1.7b' or 'ollama pull qwen3:0.6b')"
 echo "Press Ctrl+C to stop."
 echo ""
 

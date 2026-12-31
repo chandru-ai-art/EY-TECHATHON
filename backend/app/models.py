@@ -34,10 +34,26 @@ class SourceCitation(BaseModel):
 class ChatRequest(BaseModel):
     session_id: str | None = None
     question: str = Field(..., min_length=1, max_length=1500)
-    language: str = "hi"
+    language: str = "auto"
     simplify: bool = False
     previous_answer: str | None = None
     workspace_id: str | None = None
+    stt_language: str | None = None
+    stt_confidence: float | None = None
+
+
+Groundings = Literal[
+    "VERIFIED",
+    "PARTIALLY_SUPPORTED",
+    "NOT_FOUND",
+    "CONFLICTING_SOURCES",
+]
+AnswerSource = Literal[
+    "llm",
+    "extractive_fallback",
+    "policy_guardrail",
+    "unavailable",
+]
 
 
 class ChatResponse(BaseModel):
@@ -47,8 +63,13 @@ class ChatResponse(BaseModel):
     answer: str
     language: str
     reply_language: str
+    detected_language: str | None = None
+    code_mixed: bool = False
+    language_source: str = "script"
     is_hinglish: bool = False
     grounded: bool
+    evidence_state: Groundings = "NOT_FOUND"
+    answer_source: AnswerSource = "extractive_fallback"
     sources: list[SourceCitation] = Field(default_factory=list)
     provider: str
     suggested_questions: list[str] = Field(default_factory=list)
@@ -129,3 +150,15 @@ class DocumentConfirmRequest(BaseModel):
     confirmed: bool = True
     verification_status: Literal["USER_CONFIRMED", "NEEDS_VERIFICATION", "MISMATCH"] | None = None
     note: str | None = None
+
+
+class MemoryCreateRequest(BaseModel):
+    key: str = Field(..., min_length=1, max_length=80)
+    value: str = Field(..., min_length=1, max_length=500)
+    category: str = Field(default="preference", max_length=40)
+    consent: bool = False
+
+
+class MemoryUpdateRequest(BaseModel):
+    value: str = Field(..., min_length=1, max_length=500)
+    category: str | None = Field(default=None, max_length=40)

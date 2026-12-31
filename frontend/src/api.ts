@@ -11,6 +11,7 @@ import type {
   SessionDocument,
   SessionSummary,
   UnifiedAttachment,
+  UserMemoryItem,
   WorkspaceChatMessage,
   WorkspaceCitation,
   WorkspaceDetail,
@@ -46,12 +47,109 @@ export function sendChatMessage(payload: {
   simplify?: boolean;
   previous_answer?: string | null;
   workspace_id?: string | null;
+  stt_language?: string | null;
+  stt_confidence?: number | null;
 }): Promise<ChatApiResponse> {
   return requestJson<ChatApiResponse>("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export async function streamChatMessage(
+  payload: {
+    session_id: string | null;
+    question: string;
+    language: string;
+    simplify?: boolean;
+    previous_answer?: string | null;
+    workspace_id?: string | null;
+    stt_language?: string | null;
+    stt_confidence?: number | null;
+  },
+  handlers: {
+    onMeta: (meta: Record<string, unknown>) => void;
+    onToken: (text: string) => void;
+    onDone: (messageId: number) => void;
+    onError: (detail: string) => void;
+  },
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/chat/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`Stream request failed (${res.status})`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+    for (const part of parts) {
+      const line = part.trim();
+      if (!line.startsWith("data:")) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) continue;
+      try {
+        const evt = JSON.parse(jsonStr) as Record<string, unknown>;
+        if (evt.type === "meta") handlers.onMeta(evt);
+        else if (evt.type === "token") handlers.onToken(String(evt.text || ""));
+        else if (evt.type === "done") handlers.onDone(Number(evt.message_id || 0));
+        else if (evt.type === "error") handlers.onError(String(evt.detail || "Stream error"));
+      } catch {
+        // ignore malformed chunk
+      }
+    }
+  }
+}
+
+export function fetchMemories(): Promise<UserMemoryItem[]> {
+  return requestJson<UserMemoryItem[]>("/api/memory");
+}
+
+export function saveMemory(payload: {
+  key: string;
+  value: string;
+  category?: string;
+  consent: boolean;
+}): Promise<UserMemoryItem> {
+  return requestJson<UserMemoryItem>("/api/memory", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMemory(
+  id: number,
+  payload: { value: string; category?: string }
+): Promise<UserMemoryItem> {
+  return requestJson<UserMemoryItem>(`/api/memory/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMemory(id: number): Promise<{ ok: boolean }> {
+  return requestJson(`/api/memory/${id}`, { method: "DELETE" });
+}
+
+export function deleteAllUserData(): Promise<{
+  ok: boolean;
+  sessions_deleted: number;
+  memories_deleted: number;
+}> {
+  return requestJson("/api/privacy/data", { method: "DELETE" });
 }
 
 export function sendFeedback(messageId: number, rating: "up" | "down"): Promise<{ ok: boolean }> {
@@ -62,18 +160,30 @@ export function sendFeedback(messageId: number, rating: "up" | "down"): Promise<
   });
 }
 
-export async function transcribeAudio(blob: Blob, language: string): Promise<{ text: string; language: string; provider: string }> {
+export interface TranscribeResult {
+  text: string;
+  language: string;
+  confidence?: number;
+  provider: string;
+  latency_ms?: number;
+}
+
+export async function transcribeAudio(
+  blob: Blob,
+  language: string,
+  filename = "recording.webm"
+): Promise<TranscribeResult> {
   const form = new FormData();
-  form.append("audio", blob, "recording.webm");
+  form.append("audio", blob, filename);
   form.append("language", language);
-  return requestJson("/api/stt", { method: "POST", body: form });
+  return requestJson<TranscribeResult>("/api/stt", { method: "POST", body: form });
 }
 
 export async function synthesizeSpeechAudio(
   text: string,
   language: string,
   slow = false
-): Promise<Blob> {
+): Promise<{ blob: Blob; provider: string }> {
   const res = await fetch(`${API_BASE}/api/tts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -82,7 +192,9 @@ export async function synthesizeSpeechAudio(
   if (!res.ok) {
     throw new Error("TTS unavailable");
   }
-  return res.blob();
+  const provider = res.headers.get("X-TTS-Provider") || "local-tts";
+  const blob = await res.blob();
+  return { blob, provider };
 }
 
 export function fetchSessions(): Promise<SessionSummary[]> {

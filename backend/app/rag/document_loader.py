@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import mimetypes
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
 from docx import Document as DocxDocument
 from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
@@ -200,79 +197,15 @@ def _chunk_segment(
 
 
 def _extract_image(path: Path) -> list[tuple[int | None, str | None, str]]:
-    """Extract text from an uploaded document image using Gemini Vision or pytesseract OCR."""
-    if settings.gemini_api_key:
-        mime_type, _ = mimetypes.guess_type(str(path))
-        if not mime_type:
-            mime_type = "image/jpeg"
-        b64 = base64.b64encode(path.read_bytes()).decode("ascii")
-        endpoint = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
-        )
-        payload = {
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {
-                            "text": (
-                                "Transcribe ALL visible text from this document image accurately, "
-                                "preserving the original language(s) (Tamil, Hindi, English, etc.). "
-                                "Do not add commentary, assumptions, or extra explanation."
-                            )
-                        },
-                        {"inline_data": {"mime_type": mime_type, "data": b64}},
-                    ],
-                }
-            ],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 2048},
-        }
-        candidates = [settings.gemini_model]
-        for alt in ("gemini-3-flash-preview", "gemini-3.1-flash-lite"):
-            if alt not in candidates:
-                candidates.append(alt)
+    """Extract text from an uploaded document image using strictly local Tesseract OCR."""
+    from ..document_intelligence.ocr_engine import ocr_image_file
 
-        resp = None
-        last_status: int | str = "network"
-        for model_name in candidates:
-            model_endpoint = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-            )
-            try:
-                resp = httpx.post(
-                    model_endpoint,
-                    headers={"x-goog-api-key": settings.gemini_api_key},
-                    json=payload,
-                    timeout=45.0,
-                )
-                resp.raise_for_status()
-                break
-            except httpx.HTTPError as exc:
-                last_status = (
-                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "network"
-                )
-                resp = None
-        if resp is None:
-            raise RuntimeError(f"Image OCR service error ({last_status}).") from None
-        parts = resp.json()["candidates"][0]["content"]["parts"]
-        text = _clean_text("".join(p.get("text", "") for p in parts))
-        if text:
-            return [(1, "Image Document", text)]
-        raise ValueError("No readable text found in the uploaded image.")
-
-    try:
-        from PIL import Image
-        import pytesseract  # type: ignore
-
-        text = _clean_text(pytesseract.image_to_string(Image.open(path)))
-        if text:
-            return [(1, "Image Document", text)]
-        raise ValueError("No readable text found in the uploaded image.")
-    except ImportError as exc:
-        raise ValueError(
-            "Image OCR requires GEMINI_API_KEY in .env (recommended) or tesseract/pytesseract installed. "
-            "Please upload a PDF, DOCX, or TXT file, or configure GEMINI_API_KEY."
-        ) from exc
+    text, method, _conf, warnings = ocr_image_file(path)
+    cleaned = _clean_text(text)
+    if cleaned:
+        return [(1, f"Image Document ({method})", cleaned)]
+    detail = "; ".join(warnings) if warnings else "No readable text found in the uploaded image."
+    raise ValueError(detail)
 
 
 def load_document_chunks(

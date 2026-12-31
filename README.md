@@ -1,154 +1,95 @@
-# NAMI – AI-Powered Citizen Service Navigator
+# NAMI – Free, Open-Source, Self-Hosted, Multilingual AI Assistant
 
-NAMI is a **voice-first, multilingual, strictly grounded** AI citizen service navigator built for ordinary Indian citizens — including elderly users, first-time smartphone users, and citizens who prefer speaking in regional Indian languages or Hinglish (code-mixing).
+NAMI is a **100% local, voice-first, multilingual, strictly grounded** AI assistant and citizen service navigator.
 
-> **Core Principle**: Every answer is strictly grounded in your approved official knowledge base (`knowledge_base/` and admin uploads). NAMI never searches the open internet or invents facts. When information is missing, it clearly replies that the information is not present in the official documents.
-
----
-
-## Features
-
-- **Voice-First Citizen Interface**
-  - One large centered microphone button with clear state animations (*Idle → Listening → Thinking → Speaking*)
-  - Real-time Speech-to-Text (`Web Speech API` + backend `faster-whisper` / `openai-whisper` / OpenAI Whisper API `/api/stt`)
-  - Natural Indian Text-to-Speech (`edge-tts` Indian neural voices + optional Bodhan AI webhook + browser fallback)
-  - Smooth toggle between **Voice mode (बोलें)** and **Text mode (लिखें)**
-- **9 Indian Languages + Code-Mixing (Hinglish)**
-  - Hindi (`हिंदी`), English, Tamil (`தமிழ்`), Telugu (`తెలుగు`), Kannada (`ಕನ್ನಡ`), Bengali (`বাংলা`), Marathi (`मराठी`), Gujarati (`ગુજરાતી`), Punjabi (`ਪੰਜਾਬੀ`)
-  - Handles code-mixed queries such as *"Mujhe ration card kaise banwana hai?"*
-  - Entire UI switches cleanly into the selected language
-- **Strictly Grounded RAG Pipeline**
-  - Document ingestion for **PDF, DOCX, TXT, Markdown** with page/section tracking
-  - Hybrid retrieval: **FAISS** (when `faiss-cpu` is installed) or **NumPy Cosine** + **BM25** lexical reranking
-  - Pluggable embeddings: `intfloat/multilingual-e5-large` / `BAAI/bge-m3` → Gemini `text-embedding-004` → fast local multilingual hashed n-gram fallback
-  - Pluggable LLMs: **Google Gemini** (`gemini-2.5-flash`) → **OpenAI** (`gpt-4o-mini`) → **Anthropic Claude** → strict zero-hallucination local extractive fallback
-  - Grounding gate refuses out-of-scope questions cleanly
-- **Accessible Citizen Features**
-  - Large high-contrast text & buttons
-  - Automatic read-aloud answers
-  - Three prominent action buttons below every answer: **फिर से सुनें (Speak again)** | **सरल भाषा में बताओ (Explain simpler)** | **नई बातचीत (New conversation)**
-  - Expandable **Official Source** citations with exact document/section/page & excerpt
-  - Copy answer, thumbs up/down feedback, session history drawer, and **PDF / TXT export**
-- **Admin Knowledge Base Portal (`/admin`)**
-  - Upload new official PDF/DOCX/TXT/MD documents with automatic chunking & re-indexing
-  - Inspect, delete, and re-index documents
-  - Live grounding retrieval tester (shows exact hybrid vector + BM25 scores)
+- **Zero paid APIs**
+- **Zero proprietary AI service dependencies**
+- **Zero external cloud speech, embedding, OCR, or LLM calls**
+- **Separate code, model-weight, and dataset license audit:** see [MODEL_LICENSES.md](MODEL_LICENSES.md)
 
 ---
 
-## Architecture
+## Local Open-Source Stack
 
-```text
-Frontend (React + Vite + Tailwind)
-        │  REST API (/api/*)
-        ▼
-Backend (FastAPI)
-  ├── Speech Layer   (/api/stt Whisper, /api/tts edge-tts / Bodhan AI)
-  ├── Session Store  (SQLite conversational memory & feedback)
-  └── RAG Pipeline
-        ├── Document Loader (PDF, DOCX, TXT, MD + page/section metadata)
-        ├── Query Expansion (Indic & Hinglish civic term mapping)
-        ├── Vector Store    (FAISS / NumPy Cosine + BM25 hybrid search)
-        └── Grounded LLM    (Gemini / OpenAI / Anthropic / strict extractive)
-```
+| Layer | Technology | License |
+|---|---|---|
+| **LLM** | **Qwen3** (`qwen3:1.7b` / `qwen3:0.6b`) via **Ollama** (`think: false`, `num_ctx: 2048`) | Apache 2.0 (weights) / MIT (Ollama) |
+| **STT** | **faster-whisper** (INT8 CPU) + optional **AI4Bharat IndicConformer** | MIT |
+| **VAD** | **Silero VAD** (`silero_vad.onnx` via `onnxruntime`) | MIT |
+| **TTS** | **Piper TTS** (local ONNX, `-NC` voices excluded by default) + `espeak-ng` fallback | GPL-3.0 (engine); per-voice card audit |
+| **Embeddings** | **`intfloat/multilingual-e5-small`** (ONNX INT8 CPU, 384-dim) + local hash fallback | MIT |
+| **Vector Store** | **PostgreSQL 18 + pgvector** (HNSW + FTS/BM25 RRF) + NumPy/FAISS fallback | PostgreSQL License / MIT |
+| **OCR** | **Tesseract OCR** (9 Indic language packs + English, `tessdata_fast`) | Apache 2.0 |
+| **Backend / UI** | **FastAPI** + **React 18 / Vite 6 / Tailwind v4** (zero CDN requests) | MIT |
 
 ---
 
-## Folder Structure
+## Quick Start (Local)
 
-```text
-ey-project/
-├── knowledge_base/              # Official approved documents (auto-indexed on startup)
-│   ├── ration_card_guide_hi_en.md
-│   ├── pm_kisan_scheme_guide.md
-│   ├── ayushman_bharat_health_card.md
-│   └── senior_citizen_pension_guide.txt
-├── backend/
-│   ├── app/
-│   │   ├── main.py              # FastAPI endpoints & SPA static serving
-│   │   ├── config.py            # Environment settings
-│   │   ├── languages.py         # 9-language registry, voices & refusal strings
-│   │   ├── db.py                # SQLite session history & feedback
-│   │   ├── export_pdf.py        # PDF / TXT conversation export
-│   │   ├── rag/                 # loader, embeddings, vector_store, llm, pipeline
-│   │   └── speech/              # stt.py (Whisper) & tts.py (Bodhan / edge-tts)
-│   ├── requirements.txt         # Core lightweight deps (Python 3.10–3.14)
-│   └── requirements-ml.txt      # Optional dense ML deps (FAISS, E5, faster-whisper)
-├── frontend/
-│   └── src/
-│       ├── App.tsx              # Citizen voice-first UI & routing
-│       ├── i18n.ts              # Localized UI copy for all 9 languages
-│       ├── hooks/               # useVoiceRecorder & useAudioPlayer
-│       └── components/          # MicButton, LanguagePicker, AnswerCard, HistoryDrawer, AdminPortal
-├── .env.example
-├── docker-compose.yml
-└── run.sh                       # One-click local launcher
-```
-
----
-
-## Quick Start (One-Click Script)
-
+### 1. System Packages (Ubuntu / Debian)
 ```bash
-chmod +x run.sh
+sudo apt install -y ffmpeg poppler-utils espeak-ng postgresql-18-pgvector \
+  tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin tesseract-ocr-tam \
+  tesseract-ocr-tel tesseract-ocr-kan tesseract-ocr-ben tesseract-ocr-mar \
+  tesseract-ocr-guj tesseract-ocr-pan
+```
+
+### 2. Local LLM (Ollama + Qwen3)
+```bash
+ollama pull qwen3:1.7b   # Default (~1.4 GB)
+ollama pull qwen3:0.6b   # Ultra-low-RAM option (~523 MB)
+```
+
+### 3. Python Dependencies & Launch
+```bash
+cp .env.example .env
+backend/.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-ml.txt
 ./run.sh
 ```
 
 Open:
-- Citizen App: `http://localhost:8000`
+- Assistant: `http://localhost:8000`
 - Admin Portal: `http://localhost:8000/admin`
+- Health / Local Stack Status: `http://localhost:8000/api/health`
 
-> **Works out of the box without API keys!** When no LLM key is set, NAMI uses strict grounded extractive retrieval over the official documents. Add `GEMINI_API_KEY` in `.env` for full natural multilingual generation across all 9 languages and Hinglish.
-
----
-
-## Configuration (`.env`)
-
-Copy `.env.example` to `.env`:
-
+### 4. Docker Compose (Includes PostgreSQL+pgvector + Ollama)
 ```bash
 cp .env.example .env
-```
-
-Key variables:
-- `GEMINI_API_KEY` — Recommended LLM & multilingual embeddings (`gemini-2.5-flash` / `text-embedding-004`)
-- `OPENAI_API_KEY` — Optional GPT fallback & Whisper API STT
-- `ANTHROPIC_API_KEY` — Optional Claude fallback
-- `BODHAN_TTS_URL` / `BODHAN_API_KEY` — Optional Bodhan AI TTS endpoint (otherwise uses `edge-tts` Indian neural voices)
-- `ADMIN_TOKEN` — Optional token to protect `/api/admin/*` endpoints in production
-
----
-
-## Optional Dense ML Stack (FAISS + Multilingual E5 + Local Whisper)
-
-On Python 3.10–3.12 (with GPU or >=4 GB free RAM), install the full local neural stack:
-
-```bash
-backend/.venv/bin/pip install -r backend/requirements-ml.txt
-```
-
-NAMI automatically detects and switches to **FAISS + `intfloat/multilingual-e5-large` + `faster-whisper`**.
-
----
-
-## Docker Deployment
-
-```bash
-cp .env.example .env
-# (optional) add GEMINI_API_KEY to .env
 docker compose up --build
 ```
 
-- Frontend: `http://localhost:3000`
-- Backend API: `http://localhost:8000/api/health`
-- Admin Portal: `http://localhost:3000/admin`
+---
+
+## Tests & Evaluation
+
+```bash
+# 38 regression tests (dual-layer grounding, journey engine, security, doc intelligence)
+EMBEDDING_PROVIDER=local LLM_PROVIDER=local_extractive backend/.venv/bin/python -m unittest discover -s backend/tests -v
+
+# Comprehensive local evaluation suite (language/code-mix, retrieval, refusal, VAD, TTS licenses, LLM grounding)
+backend/.venv/bin/python backend/tests/eval_suite.py
+
+# Frontend type-check & production build
+cd frontend && npx tsc --noEmit && npm run build
+```
 
 ---
 
-## Adding Official Documents
+## Optional Local Model Assets
 
-1. **Via Admin UI**: Open `/admin` → click **Choose file to upload** (PDF, DOCX, TXT, or MD). It is automatically chunked, embedded, and indexed.
-2. **Via Folder**: Drop files directly into `knowledge_base/` and click **Re-index all** in `/admin` (or restart the server).
+Use the license-checked provisioning helper (refuses `-NC` Piper voices by default):
 
-*Note: The four sample documents in `knowledge_base/` are demonstration reference guides. Replace or supplement them with your officially approved government PDFs/DOCX before production rollout.*
-# EY-TECHATHON
+```bash
+# Quantized intfloat/multilingual-e5-small ONNX (MIT, 384-dim)
+backend/.venv/bin/python scripts/download_models.py --embeddings
+
+# Audited Piper TTS voices (en, ta, hi, ml, etc.)
+backend/.venv/bin/python scripts/download_models.py --piper-lang en ta hi ml
+```
+
+- **Embeddings (`intfloat/multilingual-e5-small` ONNX):** stored in `data/models/embeddings/intfloat__multilingual-e5-small/`.
+- **Piper TTS Voices:** stored in `data/models/piper/`. See [MODEL_LICENSES.md](MODEL_LICENSES.md) for per-voice license notes and the Punjabi (`pa`) status.
+- **Silero VAD:** automatically reuses `faster-whisper`'s bundled `silero_vad_v6.onnx`, or place `silero_vad.onnx` in `data/models/silero/`.
+- **Audio Normalization:** uses CLI `ffmpeg` when installed, or automatically falls back to in-process **PyAV (`av`)**.
+- **Genuine-Audio ASR Eval:** `backend/.venv/bin/python backend/tests/eval_asr.py --manifest <path.jsonl>` (reports `PENDING_REAL_AUDIO` when real reference clips are absent).
+- **Docker Profiles:** default `docker compose up --build` runs lightweight SQLite + FAISS/NumPy; enable optional PostgreSQL+pgvector or Ollama containers with `--profile pgvector --profile ollama`.

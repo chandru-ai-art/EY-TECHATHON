@@ -1,0 +1,8 @@
+{"audio_path": "clips/en_01.wav", "reference": "How do I apply for PM-KISAN scheme?", "language": "en", "code_mixed": false}
+{"audio_path": "clips/en_02_noisy.wav", "reference": "What is the annual amount under PM-KISAN?", "language": "en", "code_mixed": false}
+{"audio_path": "clips/ta_01.wav", "reference": "ரேஷன் கார்டு எப்படி விண்ணப்பிப்பது?", "language": "ta", "code_mixed": false}
+{"audio_path": "clips/tanglish_01.wav", "reference": "Indha application eppadi apply panradhu?", "language": "ta", "code_mixed": true}
+{"audio_path": "clips/hi_01.wav", "reference": "राशन कार्ड के लिए कौन से कागजात चाहिए?", "language": "hi", "code_mixed": false}
+{"audio_path": "clips/ml_01.wav", "reference": "റേഷൻ കാർഡ് എങ്ങനെ അപേക്ഷിക്കാം?", "language": "ml", "code_mixed": false}
+{"audio_path": "clips/te_01.wav", "reference": "పెన్షన్ కోసం ఏ పత్రాలు కావాలి?", "language": "te", "code_mixed": false}
+{"audio_path": "clips/kn_01.wav", "reference": "ಪಿಂಚಣಿ ಪಡೆಯಲು ಅರ್ಜಿ ಹೇಗೆ ಸಲ್ಲಿಸಬೇಕು?", "language": "kn", "code_mixed": false}

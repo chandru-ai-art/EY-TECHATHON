@@ -1,9 +1,11 @@
-import { Check, ChevronDown, X } from "lucide-react";
+import { Check, ChevronDown, Sparkles, X } from "lucide-react";
 import { LANGUAGE_OPTIONS, getLangOption } from "../i18n";
 import type { LanguageCode } from "../types";
 
 interface LanguagePickerProps {
   selected: LanguageCode;
+  autoDetect?: boolean;
+  onToggleAutoDetect?: () => void;
   open: boolean;
   title: string;
   onToggle: () => void;
@@ -13,6 +15,8 @@ interface LanguagePickerProps {
 
 export function LanguagePicker({
   selected,
+  autoDetect = false,
+  onToggleAutoDetect,
   open,
   title,
   onToggle,
@@ -28,12 +32,21 @@ export function LanguagePicker({
         onClick={onToggle}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex min-h-[46px] cursor-pointer items-center gap-2 rounded-full border border-[#D5E2EC] bg-white px-4 py-2 text-base font-semibold text-[#12263A] shadow-[0_1px_2px_rgba(18,38,58,0.05)] transition-colors hover:border-[#1B6CA8]/50 hover:bg-[#F4F8FB]"
+        className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-[#D5E2EC] bg-white px-3.5 py-2 text-sm font-semibold text-[#12263A] shadow-[0_1px_2px_rgba(18,38,58,0.05)] transition-colors hover:border-[#1B6CA8]/50 hover:bg-[#F4F8FB]"
       >
-        <span aria-hidden="true" className="text-lg leading-none">
-          {current.flag}
-        </span>
-        <span>{current.nameNative}</span>
+        {autoDetect ? (
+          <>
+            <Sparkles className="h-4 w-4 text-[#1B6CA8]" />
+            <span>Auto</span>
+          </>
+        ) : (
+          <>
+            <span aria-hidden="true" className="text-lg leading-none">
+              {current.flag}
+            </span>
+            <span>{current.nameNative}</span>
+          </>
+        )}
         <ChevronDown className="h-4 w-4 text-[#445B73]" />
       </button>
 
@@ -61,14 +74,41 @@ export function LanguagePicker({
               </button>
             </div>
 
+            {onToggleAutoDetect && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!autoDetect) onToggleAutoDetect();
+                  onClose();
+                }}
+                className={`mb-4 flex w-full cursor-pointer items-center justify-between rounded-2xl border-2 px-4 py-3 text-left transition-colors ${
+                  autoDetect
+                    ? "border-[#1B6CA8] bg-[#E6F2FA] text-[#12263A]"
+                    : "border-[#D5E2EC] bg-[#F8FBFD] text-[#12263A] hover:border-[#1B6CA8]/45"
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Sparkles className="h-5 w-5 text-[#1B6CA8]" />
+                  <div>
+                    <p className="text-sm font-bold">Auto-Detect (Multilingual & Code-Mix)</p>
+                    <p className="text-xs text-[#445B73]">
+                      Supports Hinglish, Tanglish, Teluglish, Kanglish, Benglish & native scripts
+                    </p>
+                  </div>
+                </div>
+                {autoDetect && <Check className="h-5 w-5 text-[#1B6CA8]" strokeWidth={2.5} />}
+              </button>
+            )}
+
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {LANGUAGE_OPTIONS.map((lang) => {
-                const active = lang.code === selected;
+                const active = !autoDetect && lang.code === selected;
                 return (
                   <button
                     key={lang.code}
                     type="button"
                     onClick={() => {
+                      if (autoDetect && onToggleAutoDetect) onToggleAutoDetect();
                       onSelect(lang.code);
                       onClose();
                     }}

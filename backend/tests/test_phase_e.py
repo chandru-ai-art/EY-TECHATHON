@@ -215,7 +215,8 @@ class PhaseEEndToEndTests(unittest.TestCase):
             detected, is_hinglish = detect_query_style(text, selected)
             self.assertEqual(detected, expected_lang, f"Failed for {text}")
             self.assertEqual(is_hinglish, expected_hinglish, f"Hinglish mismatch for {text}")
-        self.assertEqual(len(LANGUAGES), 9)
+        self.assertEqual(len(LANGUAGES), 10)
+        self.assertIn("ml", LANGUAGES)
 
     def test_03_security_stress_spoofed_magic_bytes_oversized_and_onboarding(self) -> None:
         with TestClient(app) as client:

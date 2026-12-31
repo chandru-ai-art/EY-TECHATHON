@@ -4,12 +4,34 @@ export type LanguageCode =
   | "ta"
   | "te"
   | "kn"
+  | "ml"
   | "bn"
   | "mr"
   | "gu"
   | "pa";
 
 export type VoiceState = "idle" | "listening" | "thinking" | "speaking";
+
+export type EvidenceState =
+  | "VERIFIED"
+  | "PARTIALLY_SUPPORTED"
+  | "NOT_FOUND"
+  | "CONFLICTING_SOURCES";
+
+export type AnswerSource =
+  | "llm"
+  | "extractive_fallback"
+  | "policy_guardrail"
+  | "unavailable";
+
+export interface UserMemoryItem {
+  id: number;
+  key: string;
+  value: string;
+  category: string;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface LanguageOption {
   code: LanguageCode;
@@ -60,7 +82,12 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   language: string;
+  detected_language?: string | null;
+  code_mixed?: boolean;
+  language_source?: string;
   grounded: boolean;
+  evidence_state?: EvidenceState;
+  answer_source?: AnswerSource;
   sources: SourceCitation[];
   provider?: string;
   feedback?: "up" | "down" | null;
@@ -93,8 +120,13 @@ export interface ChatApiResponse {
   answer: string;
   language: string;
   reply_language: string;
+  detected_language?: string | null;
+  code_mixed?: boolean;
+  language_source?: string;
   is_hinglish: boolean;
   grounded: boolean;
+  evidence_state?: EvidenceState;
+  answer_source?: AnswerSource;
   sources: SourceCitation[];
   provider: string;
   suggested_questions: string[];
@@ -353,14 +385,60 @@ export interface WorkspaceDetail {
   history: WorkspaceChatMessage[];
 }
 
+export interface LLMProviderStatus {
+  configured: boolean;
+  enabled?: boolean;
+  active?: boolean;
+  status?: string;
+  model: string;
+  base_url: string;
+}
+
 export interface HealthInfo {
   status: string;
+  local_only?: boolean;
   documents: number;
   chunks: number;
   vector_backend: string;
+  pgvector?: { available: boolean; detail: string };
+  embeddings?: {
+    configured_provider: string;
+    configured_model: string;
+    onnx_model_ready: boolean;
+    sentence_transformers_installed: boolean;
+  };
   llm_provider: string;
+  gemini?: LLMProviderStatus;
+  openrouter?: LLMProviderStatus;
+  groq?: LLMProviderStatus;
+  freellmapi?: LLMProviderStatus & { last_routed_via?: string | null };
+  ollama?: {
+    reachable: boolean;
+    base_url: string;
+    selected_model: string | null;
+    configured_model: string;
+    installed_models: string[];
+    think_mode: boolean;
+  };
   stt_provider: string;
+  vad_provider?: string;
   tts_provider: string;
+  tts_voices_installed?: string;
+  ocr?: {
+    available: boolean;
+    installed_langs: string[];
+    configured_langs: string;
+  };
+  runtime?: {
+    memory: {
+      total_mb: number;
+      available_mb: number;
+      swap_total_mb: number;
+      swap_used_mb: number;
+      process_rss_mb: number;
+      low_memory: boolean;
+    };
+  };
   admin_auth_required: boolean;
   feedback: { up: number; down: number };
 }

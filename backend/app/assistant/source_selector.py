@@ -9,9 +9,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import httpx
-
-from ..config import settings
 from ..document_intelligence.answer_engine import (
     answer_workspace_question,
     compare_workspace_documents,
@@ -22,6 +19,7 @@ from ..document_intelligence.document_indexer import WorkspaceIndexer
 from ..document_intelligence.workspace_manager import WorkspaceManager
 from ..languages import detect_query_style, get_language
 from ..models import SourceCitation
+from ..rag.llm_client import call_llm_chat
 from ..rag.pipeline import RAGPipeline
 
 logger = logging.getLogger(__name__)
@@ -78,7 +76,6 @@ def answer_general_knowledge(
     """
     reply_lang, is_hinglish = detect_query_style(question, selected_language)
     lang_cfg = get_language(reply_lang)
-    pref = settings.llm_provider
 
     style_note = {
         "simple": "Use very simple everyday words as if explaining to a beginner or elder.",
@@ -100,55 +97,17 @@ def answer_general_knowledge(
         f"Question: {question}\n\nAnswer:"
     )
 
-    if pref in ("auto", "gemini") and settings.gemini_api_key:
-        candidates = [settings.gemini_model]
-        for alt in ("gemini-3-flash-preview", "gemini-3.1-flash-lite"):
-            if alt not in candidates:
-                candidates.append(alt)
-        payload = {
-            "system_instruction": {"parts": [{"text": _GENERAL_SYSTEM_PROMPT}]},
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 650},
-        }
-        for model_name in candidates:
-            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-            try:
-                resp = httpx.post(
-                    endpoint,
-                    headers={"x-goog-api-key": settings.gemini_api_key},
-                    json=payload,
-                    timeout=25.0,
-                )
-                resp.raise_for_status()
-                parts = resp.json()["candidates"][0]["content"]["parts"]
-                txt = "".join(p.get("text", "") for p in parts).strip()
-                if txt:
-                    return txt, f"general:gemini:{model_name}", reply_lang, is_hinglish
-            except Exception as exc:
-                logger.warning("General AI Gemini model %s failed: %s", model_name, exc)
-
-    if pref in ("auto", "openai") and settings.openai_api_key:
-        try:
-            resp = httpx.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
-                json={
-                    "model": settings.openai_model,
-                    "temperature": 0.3,
-                    "max_tokens": 650,
-                    "messages": [
-                        {"role": "system", "content": _GENERAL_SYSTEM_PROMPT},
-                        {"role": "user", "content": prompt},
-                    ],
-                },
-                timeout=25.0,
-            )
-            resp.raise_for_status()
-            txt = resp.json()["choices"][0]["message"]["content"].strip()
-            if txt:
-                return txt, f"general:openai:{settings.openai_model}", reply_lang, is_hinglish
-        except Exception as exc:
-            logger.warning("General AI OpenAI failed: %s", exc)
+    try:
+        txt, prov = call_llm_chat(
+            system_prompt=_GENERAL_SYSTEM_PROMPT,
+            user_prompt=prompt,
+            temperature=0.25,
+            max_tokens=None,
+        )
+        if txt:
+            return txt, f"general:{prov}", reply_lang, is_hinglish
+    except Exception as exc:
+        logger.debug("General LLM unavailable (%s); using local reference.", exc)
 
     # Honest local fallback without fabricating unknown facts
     low = question.lower()

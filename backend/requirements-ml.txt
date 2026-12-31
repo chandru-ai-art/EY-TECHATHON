@@ -1,7 +1,12 @@
-# Optional heavy ML dependencies for local dense embeddings, FAISS, and Whisper STT
-# Install in a Python 3.10–3.12 environment (or with sufficient RAM / GPU):
-#   pip install -r requirements-ml.txt
+# Local neural speech, VAD, TTS, and dense vector dependencies (100% open-source, local CPU/GPU)
+# Install:
+#   backend/.venv/bin/pip install -r backend/requirements-ml.txt
+faster-whisper>=1.2.0
+piper-tts>=1.3.0
 faiss-cpu>=1.8.0
-sentence-transformers>=3.0.0
-torch>=2.2.0
-faster-whisper>=1.0.3
+
+# Optional heavier stacks (only on hosts with >=8–16 GB RAM or GPU):
+# sentence-transformers>=3.0.0
+# torch>=2.2.0
+# silero-vad>=5.1.0   # Optional PyTorch wrapper; NAMI runs silero_vad.onnx directly via onnxruntime!
+# transformers>=4.45.0 # Optional for AI4Bharat IndicConformer (MIT)

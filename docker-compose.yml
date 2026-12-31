@@ -1,4 +1,37 @@
 services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    container_name: nami-postgres
+    profiles: ["pgvector"]
+    environment:
+      POSTGRES_USER: nami
+      POSTGRES_PASSWORD: nami_local_password
+      POSTGRES_DB: nami
+    volumes:
+      - nami_pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nami -d nami"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: nami-ollama
+    profiles: ["ollama"]
+    volumes:
+      - nami_ollama:/root/.ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    environment:
+      OLLAMA_KEEP_ALIVE: 60s
+      OLLAMA_NUM_PARALLEL: 1
+      OLLAMA_MAX_LOADED_MODELS: 1
+    restart: unless-stopped
+
   backend:
     build:
       context: .
@@ -10,12 +43,22 @@ services:
     environment:
       KNOWLEDGE_BASE_DIR: /app/knowledge_base
       DATA_DIR: /app/data
+      MODELS_DIR: /app/data/models
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: qwen3:1.7b
+      OLLAMA_FALLBACK_MODEL: qwen3:0.6b
+      VECTOR_STORE_BACKEND: auto
       CORS_ORIGINS: http://localhost:3000,http://localhost:5173,http://localhost:8000
+    extra_hosts:
+      # Lets Docker reach host-bound services listening on 0.0.0.0 (e.g. Ollama).
+      # If FreeLLMAPI is bound strictly to 127.0.0.1:3001 on Linux, join its Docker
+      # network (freellmapi_default) and set FREELLMAPI_BASE_URL=http://freellmapi:3001/v1.
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./knowledge_base:/app/knowledge_base
       - ./data:/app/data
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     restart: unless-stopped
 
   frontend:
@@ -26,5 +69,9 @@ services:
     depends_on:
       - backend
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     restart: unless-stopped
+
+volumes:
+  nami_pgdata:
+  nami_ollama:

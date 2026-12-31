@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -18,6 +18,7 @@ import {
   fetchHealth,
 } from "../api";
 import type { AdminDocument, HealthInfo } from "../types";
+import { LocalStatusBadge } from "./LocalStatusBadge";
 
 interface AdminPortalProps {
   onBack: () => void;
@@ -33,6 +34,8 @@ export function AdminPortal({ onBack }: AdminPortalProps) {
   const [docs, setDocs] = useState<AdminDocument[]>([]);
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [token, setToken] = useState("");
+  const tokenRef = useRef("");
+  tokenRef.current = token;
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [reindexing, setReindexing] = useState(false);
@@ -52,10 +55,11 @@ export function AdminPortal({ onBack }: AdminPortalProps) {
     }>
   >([]);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (explicitToken?: string) => {
     setLoading(true);
+    const activeToken = explicitToken !== undefined ? explicitToken : tokenRef.current;
     try {
-      const [h, d] = await Promise.all([fetchHealth(), adminFetchDocuments(token || undefined)]);
+      const [h, d] = await Promise.all([fetchHealth(), adminFetchDocuments(activeToken || undefined)]);
       setHealth(h);
       setDocs(d);
     } catch (err) {
@@ -66,7 +70,7 @@ export function AdminPortal({ onBack }: AdminPortalProps) {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, []);
 
   useEffect(() => {
     loadAll();
@@ -170,15 +174,18 @@ export function AdminPortal({ onBack }: AdminPortalProps) {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleReindex}
-            disabled={reindexing}
-            className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-full bg-[#1B6CA8] px-5 text-base font-semibold text-white hover:bg-[#145485] disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${reindexing ? "animate-spin" : ""}`} />
-            {reindexing ? "Re-indexing…" : "Re-index all"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <LocalStatusBadge />
+            <button
+              type="button"
+              onClick={handleReindex}
+              disabled={reindexing}
+              className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-full bg-[#1B6CA8] px-5 text-base font-semibold text-white hover:bg-[#145485] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${reindexing ? "animate-spin" : ""}`} />
+              {reindexing ? "Re-indexing…" : "Re-index all"}
+            </button>
+          </div>
         </header>
 
         {health?.admin_auth_required && (
@@ -196,7 +203,7 @@ export function AdminPortal({ onBack }: AdminPortalProps) {
               />
               <button
                 type="button"
-                onClick={loadAll}
+                onClick={() => loadAll(token)}
                 className="cursor-pointer rounded-xl bg-[#1B6CA8] px-4 py-2 text-sm font-semibold text-white"
               >
                 Unlock
@@ -218,21 +225,45 @@ export function AdminPortal({ onBack }: AdminPortalProps) {
           </div>
         )}
 
-        {/* Active System Status */}
+        {/* Active Local System Status */}
         {health && (
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
               { label: "Official documents", value: String(health.documents) },
               { label: "Indexed chunks", value: String(health.chunks) },
-              { label: "Answer engine", value: health.llm_provider },
+              { label: health.local_only === false ? "Active LLM (Cloud-enabled)" : "Local LLM", value: health.llm_provider },
+              ...(health.groq || health.freellmapi
+                ? [
+                    {
+                      label: "Groq / FreeLLMAPI",
+                      value: `Groq: ${health.groq?.configured ? health.groq.model : "off"} • FreeLLMAPI: ${
+                        health.freellmapi?.configured
+                          ? `${health.freellmapi.model} (${health.freellmapi.status || "configured"})`
+                          : health.freellmapi?.status || "off"
+                      }`,
+                    },
+                  ]
+                : []),
               { label: "Vector index", value: health.vector_backend },
+              { label: "Speech-to-Text (STT)", value: health.stt_provider },
+              { label: "Local Voice (TTS)", value: health.tts_provider },
+              {
+                label: "OCR / pgvector",
+                value: `${health.ocr?.available ? `${health.ocr.installed_langs.length} Tesseract packs` : "OCR missing"} • ${health.pgvector?.available ? "pgvector ON" : "NumPy fallback"}`,
+              },
+              {
+                label: "Host RAM free",
+                value: health.runtime?.memory?.total_mb
+                  ? `${(health.runtime.memory.available_mb / 1024).toFixed(1)} / ${(health.runtime.memory.total_mb / 1024).toFixed(1)} GB`
+                  : "—",
+              },
             ].map((item) => (
               <div
                 key={item.label}
                 className="rounded-2xl border border-[#D5E2EC] bg-white p-4"
               >
                 <p className="text-xs font-medium text-[#445B73]">{item.label}</p>
-                <p className="mt-1 break-words text-base font-bold text-[#12263A]">
+                <p className="mt-1 break-words text-sm font-bold text-[#12263A]">
                   {item.value}
                 </p>
               </div>

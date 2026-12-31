@@ -22,12 +22,31 @@
     "Noto Sans Tamil",
     "Noto Sans Telugu",
     "Noto Sans Kannada",
+    "Noto Sans Malayalam",
     "Noto Sans Bengali",
     "Noto Sans Gujarati",
     "Noto Sans Gurmukhi",
     system-ui,
     -apple-system,
     sans-serif;
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #0d1722;
+  --surface: #142231;
+  --surface-muted: #1b2d40;
+  --ink-primary: #eef4fa;
+  --ink-secondary: #a8bdd3;
+  --brand-blue: #4ea1e0;
+  --brand-blue-dark: #88c4f2;
+  --brand-blue-soft: #1a354f;
+  --civic-green: #45b98d;
+  --civic-green-soft: #14362b;
+  --listen-teal: #34b5c1;
+  --listen-teal-soft: #123438;
+  --warn-amber: #f0b159;
+  --warn-amber-soft: #362614;
+  --border-subtle: #283d54;
 }
 
 * {

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -49,7 +49,22 @@ from .journey import (
     classify_intent,
     match_session_documents,
 )
+from .language_detect import detect_language_detailed
 from .languages import LANGUAGES
+from .document_intelligence.ocr_engine import get_ocr_status
+from .rag.embeddings import get_embedding_status
+from .rag.llm_client import (
+    get_freellmapi_status,
+    get_gemini_status,
+    get_groq_status,
+    get_openrouter_status,
+    is_local_only_llm,
+)
+from .rag.ollama_client import get_ollama_status
+from .rag.pgvector_store import check_pgvector_available
+from .runtime.model_manager import model_manager
+from .speech.tts import list_installed_voices
+from .speech.vad import get_vad_status
 from .models import (
     ApprovalUpdateRequest,
     ChatRequest,
@@ -58,6 +73,8 @@ from .models import (
     DocumentInfo,
     ExportRequest,
     FeedbackRequest,
+    MemoryCreateRequest,
+    MemoryUpdateRequest,
     SearchTestRequest,
     TTSRequest,
 )
@@ -66,7 +83,11 @@ from .rag.document_loader import (
     compute_file_hash,
     get_document_page_count,
 )
-from .rag.llm import get_active_llm_name
+from .rag.llm import (
+    classify_answer_source,
+    compute_evidence_state,
+    get_active_llm_name,
+)
 from .rag.pipeline import RAGPipeline, resolve_session_dir, validate_session_id
 from .speech.stt import get_stt_status, transcribe_audio_bytes
 from .speech.tts import get_tts_status, synthesize_speech
@@ -182,17 +203,32 @@ async def rate_limit_middleware(request: Request, call_next):
         now = time.monotonic()
         cutoff = now - 60.0
         with _RATE_LOCK:
-            bucket = _RATE_BUCKETS[client_ip]
+            bucket = _RATE_BUCKETS.get(client_ip)
+            if bucket is None:
+                bucket = deque()
+                _RATE_BUCKETS[client_ip] = bucket
             while bucket and bucket[0] < cutoff:
                 bucket.popleft()
             if len(bucket) >= rpm:
-                return JSONResponse(
+                resp = JSONResponse(
                     status_code=429,
                     content={"detail": "Too many requests. Please slow down and try again."},
                     headers={"Retry-After": "60"},
                 )
+                resp.headers["X-Content-Type-Options"] = "nosniff"
+                resp.headers["X-Frame-Options"] = "DENY"
+                resp.headers["Referrer-Policy"] = "same-origin"
+                return resp
             bucket.append(now)
-    return await call_next(request)
+            if len(_RATE_BUCKETS) > 1024:
+                stale_ips = [ip for ip, q in _RATE_BUCKETS.items() if not q or q[-1] < cutoff]
+                for ip in stale_ips:
+                    _RATE_BUCKETS.pop(ip, None)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
 
 
 def _get_owner_id(request: Request, response: Response | None = None, create: bool = False) -> str:
@@ -380,21 +416,48 @@ def _safe_filename(name: str) -> str:
 def health() -> dict:
     rag = _get_rag()
     db = _get_db()
+    pg_ok, pg_detail = check_pgvector_available()
+    ollama_info = get_ollama_status()
+    ocr_info = get_ocr_status()
+    voices = list_installed_voices()
+    installed_voices = sum(1 for v in voices if v["installed"])
+    active_llm = get_active_llm_name()
     return {
         "status": "ok",
+        "local_only": is_local_only_llm(active_llm),
         "documents": len(rag.list_documents()),
         "chunks": len(rag.store.chunks),
         "vector_backend": rag.store.backend_name,
-        "llm_provider": get_active_llm_name(),
+        "pgvector": {"available": pg_ok, "detail": pg_detail},
+        "embeddings": get_embedding_status(),
+        "llm_provider": active_llm,
+        "gemini": get_gemini_status(active_provider=active_llm),
+        "openrouter": get_openrouter_status(active_provider=active_llm),
+        "groq": get_groq_status(active_provider=active_llm),
+        "freellmapi": get_freellmapi_status(active_provider=active_llm, probe=True),
+        "ollama": ollama_info,
         "stt_provider": get_stt_status(),
+        "vad_provider": get_vad_status(),
         "tts_provider": get_tts_status(),
+        "tts_voices_installed": f"{installed_voices}/{len(voices)}",
+        "ocr": ocr_info,
+        "runtime": model_manager.status(),
         "admin_auth_required": bool(settings.admin_token) or settings.is_production,
         "feedback": db.get_feedback_stats(),
     }
 
 
+@app.get("/api/system/voices")
+def system_voices() -> dict:
+    return {
+        "tts_provider": get_tts_status(),
+        "voices": list_installed_voices(),
+    }
+
+
 @app.get("/api/languages")
 def list_languages() -> list[dict]:
+    installed_map = {v["language"]: v["installed"] for v in list_installed_voices()}
     return [
         {
             "code": lang.code,
@@ -402,7 +465,10 @@ def list_languages() -> list[dict]:
             "name_native": lang.name_native,
             "flag": lang.flag,
             "speech_locale": lang.speech_locale,
-            "edge_voice": lang.edge_voice,
+            "piper_voice": lang.piper_voice,
+            "tts_installed": installed_map.get(lang.code, False),
+            "tts_commercial_safe": lang.piper_commercial_safe,
+            "tesseract_lang": lang.tesseract_lang,
         }
         for lang in LANGUAGES.values()
     ]
@@ -436,11 +502,19 @@ def chat(req: ChatRequest, request: Request, response: Response) -> ChatResponse
         explicit_wid = _validate_wid_or_400(req.workspace_id)
         _assert_workspace_owner(_get_ws_manager(), explicit_wid, owner_id)
 
+    det = detect_language_detailed(
+        question,
+        selected_lang=req.language,
+        stt_language=req.stt_language,
+        stt_confidence=req.stt_confidence,
+    )
+    effective_lang = det.language if req.language == "auto" else req.language
+
     db.add_message(
         session_id=session_id,
         role="user",
         content=question,
-        language=req.language,
+        language=effective_lang,
     )
 
     unified = _get_unified_orchestrator()
@@ -448,7 +522,7 @@ def chat(req: ChatRequest, request: Request, response: Response) -> ChatResponse
         session_id=session_id,
         owner_id=owner_id,
         question=question,
-        selected_language=req.language,
+        selected_language=effective_lang,
         db=db,
         rag=rag,
         journey_orchestrator=_get_journey(),
@@ -480,6 +554,14 @@ def chat(req: ChatRequest, request: Request, response: Response) -> ChatResponse
         source_ids=[s.document_id or s.document_name for s in u_res.sources],
     )
 
+    ev_state = compute_evidence_state(
+        grounded=u_res.grounded,
+        grounding_layer=str(u_res.grounding_layer),
+        sources=u_res.sources,
+        answer_text=u_res.answer,
+    )
+    ans_src = classify_answer_source(u_res.provider)
+
     return ChatResponse(
         session_id=session_id,
         message_id=msg_id,
@@ -487,8 +569,13 @@ def chat(req: ChatRequest, request: Request, response: Response) -> ChatResponse
         answer=u_res.answer,
         language=req.language,
         reply_language=u_res.reply_language,
+        detected_language=det.language,
+        code_mixed=bool(det.code_mixed or u_res.is_hinglish),
+        language_source=det.source,
         is_hinglish=u_res.is_hinglish,
         grounded=u_res.grounded,
+        evidence_state=ev_state,  # type: ignore[arg-type]
+        answer_source=ans_src,  # type: ignore[arg-type]
         sources=u_res.sources,
         provider=u_res.provider,
         suggested_questions=u_res.suggested_questions,
@@ -507,6 +594,209 @@ def chat(req: ChatRequest, request: Request, response: Response) -> ChatResponse
         journey_stage=u_res.journey_stage,
         active_documents=u_res.active_documents,
     )
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
+    """Progressive SSE streaming endpoint preserving `/api/chat` REST compatibility.
+
+    Emits JSON lines formatted as `data: {...}\\n\\n` with types:
+      - `meta`: session_id, detected_language, code_mixed, sources, evidence_state, answer_source, provider
+      - `token`: progressive text chunk
+      - `done`: final persisted message_id
+    """
+    import asyncio
+    import json as _json
+
+    owner_id = _get_owner_id(request, create=False)
+    # Create an isolated response cookie if needed inside the final payload
+    created_owner = owner_id or secrets.token_urlsafe(32)
+
+    async def event_gen():
+        rag = _get_rag()
+        db = _get_db()
+        question = req.question.strip()
+        if not question:
+            yield f"data: {_json.dumps({'type': 'error', 'detail': 'Question cannot be empty.'})}\n\n"
+            return
+
+        req_sid = validate_session_id(req.session_id) if req.session_id else None
+        if req_sid:
+            existing_owner = db.get_session_owner(req_sid)
+            if existing_owner is not None and not secrets.compare_digest(existing_owner, created_owner):
+                yield f"data: {_json.dumps({'type': 'error', 'detail': 'Access denied for this session.'})}\n\n"
+                return
+
+        session_id = db.ensure_session(
+            session_id=req_sid,
+            language=req.language,
+            title_hint=question,
+            owner_id=created_owner,
+        )
+        explicit_wid: str | None = None
+        if req.workspace_id:
+            explicit_wid = validate_workspace_id(req.workspace_id)
+            ws_owner = _get_ws_manager().get_workspace_owner(explicit_wid)
+            if ws_owner is None or not secrets.compare_digest(ws_owner, created_owner):
+                yield f"data: {_json.dumps({'type': 'error', 'detail': 'Access denied for this workspace.'})}\n\n"
+                return
+
+        det = detect_language_detailed(
+            question,
+            selected_lang=req.language,
+            stt_language=req.stt_language,
+            stt_confidence=req.stt_confidence,
+        )
+        effective_lang = det.language if req.language == "auto" else req.language
+        db.add_message(session_id=session_id, role="user", content=question, language=effective_lang)
+
+        u_res = await asyncio.to_thread(
+            _get_unified_orchestrator().handle_message,
+            session_id=session_id,
+            owner_id=created_owner,
+            question=question,
+            selected_language=effective_lang,
+            db=db,
+            rag=rag,
+            journey_orchestrator=_get_journey(),
+            audit=_get_audit(),
+            workspace_manager=_get_ws_manager(),
+            workspace_indexer=_get_ws_indexer(),
+            explicit_workspace_id=explicit_wid,
+            simplify=req.simplify,
+            previous_answer=req.previous_answer,
+        )
+        sources_dict = [s.model_dump() for s in u_res.sources]
+        msg_id = db.add_message(
+            session_id=session_id,
+            role="assistant",
+            content=u_res.answer,
+            language=u_res.reply_language,
+            grounded=u_res.grounded,
+            sources=sources_dict,
+            provider=u_res.provider,
+        )
+        ev_state = compute_evidence_state(
+            grounded=u_res.grounded,
+            grounding_layer=str(u_res.grounding_layer),
+            sources=u_res.sources,
+            answer_text=u_res.answer,
+        )
+        ans_src = classify_answer_source(u_res.provider)
+
+        meta_payload = {
+            "type": "meta",
+            "session_id": session_id,
+            "message_id": msg_id,
+            "reply_language": u_res.reply_language,
+            "detected_language": det.language,
+            "code_mixed": bool(det.code_mixed or u_res.is_hinglish),
+            "language_source": det.source,
+            "grounded": u_res.grounded,
+            "evidence_state": ev_state,
+            "answer_source": ans_src,
+            "grounding_layer": u_res.grounding_layer,
+            "provider": u_res.provider,
+            "sources": sources_dict,
+            "approved_sources": [s.model_dump() for s in u_res.approved_sources],
+            "citizen_sources": [s.model_dump() for s in u_res.citizen_sources],
+            "general_knowledge_notice": u_res.general_knowledge_notice,
+            "clarification_question": u_res.clarification_question,
+            "checklist_items": u_res.checklist_items,
+            "case_file_summary": u_res.case_file_summary,
+            "workspace_id": u_res.workspace_id,
+        }
+        yield f"data: {_json.dumps(meta_payload, ensure_ascii=False)}\n\n"
+
+        # Progressive word-chunk delivery supporting client AbortController cancellation
+        words = u_res.answer.split(" ")
+        for idx in range(0, len(words), 3):
+            if await request.is_disconnected():
+                return
+            piece = " ".join(words[idx : idx + 3]) + (" " if idx + 3 < len(words) else "")
+            yield f"data: {_json.dumps({'type': 'token', 'text': piece}, ensure_ascii=False)}\n\n"
+            await asyncio.sleep(0.015)
+
+        yield f"data: {_json.dumps({'type': 'done', 'message_id': msg_id})}\n\n"
+
+    stream_resp = StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+    if not owner_id:
+        stream_resp.set_cookie(
+            key=settings.session_cookie_name,
+            value=created_owner,
+            httponly=True,
+            samesite="lax",
+            secure=settings.session_cookie_secure,
+            path="/",
+            max_age=60 * 60 * 24 * 30,
+        )
+    return stream_resp
+
+
+@app.get("/api/memory")
+def list_user_memories(request: Request) -> list[dict]:
+    owner_id = _get_owner_id(request, create=False)
+    if not owner_id:
+        return []
+    return _get_db().list_memories(owner_id)
+
+
+@app.post("/api/memory")
+def create_user_memory(req: MemoryCreateRequest, request: Request, response: Response) -> dict:
+    if not req.consent:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit user consent is required to save personal memory.",
+        )
+    owner_id = _get_owner_id(request, response, create=True)
+    return _get_db().upsert_memory(owner_id, req.key, req.value, req.category)
+
+
+@app.patch("/api/memory/{memory_id}")
+def update_user_memory(memory_id: int, req: MemoryUpdateRequest, request: Request) -> dict:
+    owner_id = _get_owner_id(request, create=False)
+    if not owner_id:
+        raise HTTPException(status_code=403, detail="Access denied.")
+    updated = _get_db().update_memory(owner_id, memory_id, req.value, req.category)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Memory item not found.")
+    return updated
+
+
+@app.delete("/api/memory/{memory_id}")
+def delete_user_memory(memory_id: int, request: Request) -> dict:
+    owner_id = _get_owner_id(request, create=False)
+    if not owner_id:
+        raise HTTPException(status_code=403, detail="Access denied.")
+    ok = _get_db().delete_memory(owner_id, memory_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Memory item not found.")
+    return {"ok": True, "deleted_id": memory_id}
+
+
+@app.delete("/api/privacy/data")
+def delete_all_user_data(request: Request, response: Response) -> dict:
+    """Securely delete all sessions, messages, memories, uploads, and session vector stores."""
+    owner_id = _get_owner_id(request, create=False)
+    if not owner_id:
+        return {"ok": True, "sessions_deleted": 0, "memories_deleted": 0}
+    res = _get_db().clear_all_owner_data(owner_id)
+    rag = _get_rag()
+    for sid in res["session_ids"]:
+        try:
+            rag.clear_session_index(sid)
+        except Exception:
+            pass
+    response.delete_cookie(key=settings.session_cookie_name, path="/")
+    return {
+        "ok": True,
+        "sessions_deleted": res["sessions_deleted"],
+        "memories_deleted": res["memories_deleted"],
+    }
 
 
 @app.post("/api/feedback")
@@ -1664,13 +1954,32 @@ def admin_delete_document(
         raise HTTPException(status_code=404, detail="Document not found.")
 
     target.unlink()
-    stats = _get_rag().reindex_all()
-    return {"ok": True, "deleted": filename, **stats}
+    db = _get_db()
+    rag = _get_rag()
+    db.delete_knowledge_document(f"{source_folder}:{target.name}")
+    stats = rag.reindex_all()
+    approved_stats = _sync_knowledge_documents(db, rag)
+    return {
+        "ok": True,
+        "deleted": target.name,
+        **stats,
+        "approved_documents_indexed": approved_stats["approved_documents_indexed"],
+        "approved_chunks_indexed": approved_stats["approved_chunks_indexed"],
+    }
 
 
 @app.post("/api/admin/reindex")
 def admin_reindex(_: None = Depends(_verify_admin)) -> dict:
-    return {"ok": True, **_get_rag().reindex_all()}
+    db = _get_db()
+    rag = _get_rag()
+    stats = rag.reindex_all()
+    approved_stats = _sync_knowledge_documents(db, rag)
+    return {
+        "ok": True,
+        **stats,
+        "approved_documents_indexed": approved_stats["approved_documents_indexed"],
+        "approved_chunks_indexed": approved_stats["approved_chunks_indexed"],
+    }
 
 
 @app.post("/api/admin/search")
